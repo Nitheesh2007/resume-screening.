@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Resume Screening & Bias Detection</title>
+<style>
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  margin:0; padding:0;
+  background: linear-gradient(120deg, #89f7fe 0%, #66a6ff 100%);
+  color: #333;
+}
+.container {
+  max-width: 900px;
+  margin: 30px auto;
+  background: rgba(255,255,255,0.95);
+  padding: 25px 30px;
+  border-radius: 15px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+}
+input, textarea { 
+  width: 100%; padding: 10px; margin:5px 0 15px 0; box-sizing:border-box; border-radius: 8px; border:1px solid #ccc;
+  font-size: 14px;
+}
+button { 
+  padding: 10px 18px; margin:5px; cursor:pointer; border:none; border-radius:8px;
+  background: #4caf50; color:#fff; font-weight:bold; font-size: 14px;
+  transition: 0.3s;
+}
+button:hover { background:#45a049; }
+label { font-weight:bold; }
+.panel {
+  border:1px solid #ccc; padding:15px; background:#f5f5f5; margin-top:15px; border-radius:8px;
+  box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+}
+.hidden { display:none; }
+.keyword {
+  display:inline-block; background:#66a6ff; color:#fff; padding:4px 6px; margin:2px; border-radius:4px;
+  font-size:13px;
+}
+#photoPreview, #photoPage2 {
+  width: 120px; height: 120px; object-fit: cover; border-radius: 50%; border:2px solid #4caf50; margin-top:10px;
+}
+#errorMsg { color:red; font-weight:bold; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.14.305/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.4.2/mammoth.browser.min.js"></script>
+</head>
+<body>
+<div class="container">
+
+<!-- Page 1 -->
+<div id="page1">
+<h2>Candidate Details</h2>
+<label>Name:</label>
+<input type="text" id="name" placeholder="ENTER YOUR NAME IN CAPITAL LETTERS">
+<label>Age:</label>
+<input type="number" id="age" placeholder="Enter your age (18 or older)">
+<label>Email:</label>
+<input type="email" id="email" placeholder="example@email.com">
+<label>Phone Number:</label>
+<input type="tel" id="phone" placeholder="10-digit number only">
+<label>Upload Passport Size Photo:</label>
+<input type="file" id="photoFile" accept="image/*">
+<img id="photoPreview" src="" alt="Photo Preview" class="hidden">
+<label>Upload Resume (.txt, .pdf, .doc, .docx):</label>
+<input type="file" id="resumeFile" accept=".txt,.pdf,.doc,.docx">
+<button id="nextBtn">Next</button>
+<p id="page1Msg"></p>
+</div>
+
+<!-- Page 2 -->
+<div id="page2" class="hidden">
+<h2>Bias Detection Assistant</h2>
+<img id="photoPage2" src="" alt="Candidate Photo" class="hidden">
+<label>Type your job description with skills to analyze:</label>
+<textarea id="jobDesc" rows="6" placeholder="Paste job description here..."></textarea>
+<div>
+<label><input type="checkbox" id="anonymize" checked> Anonymize PII (emails, phones, years)</label>
+</div>
+<button id="runAnalysis">Run Analysis</button>
+<button id="exportJSON">Export your Analysis</button>
+<div id="analysisPanel" class="panel"></div>
+<p id="errorMsg"></p>
+<button id="backBtn">Back</button>
+</div>
+
+<!-- Page 3 -->
+<div id="page3" class="hidden">
+<h2>Job Vacancies Notification</h2>
+<p id="jobMsg"></p>
+<p>Candidate Phone: <span id="candPhone"></span></p>
+<p>Candidate Email: <span id="candEmail"></span></p>
+<button id="backToPage2">Back</button>
+</div>
+
+</div>
+
+<script>
+let candidateData = {};
+
+// Photo upload
+document.getElementById("photoFile").addEventListener("change", function(e){
+    const file = e.target.files[0];
+    if(file){
+        const reader = new FileReader();
+        reader.onload = function(event){
+            document.getElementById("photoPreview").src = event.target.result;
+            document.getElementById("photoPreview").classList.remove("hidden");
+            candidateData.photoData = event.target.result;
+        }
+        reader.readAsDataURL(file);
+    }
+});
+
+// PDF Reader
+function readPDF(file, callback){
+    const reader = new FileReader();
+    reader.onload = function(e){
+        const typedarray = new Uint8Array(e.target.result);
+        pdfjsLib.getDocument(typedarray).promise.then(pdf=>{
+            let textContent = '';
+            let pages = [];
+            for(let i=1;i<=pdf.numPages;i++){
+                pages.push(pdf.getPage(i).then(page=>page.getTextContent()).then(tc=>{
+                    textContent += tc.items.map(item=>item.str).join(' ') + '\n';
+                }));
+            }
+            Promise.all(pages).then(()=>callback(textContent));
+        });
+    }
+    reader.readAsArrayBuffer(file);
+}
+
+// DOCX Reader
+function readDOCX(file, callback){
+    const reader = new FileReader();
+    reader.onload = function(e){
+        mammoth.extractRawText({arrayBuffer: e.target.result})
+        .then(result => callback(result.value))
+        .catch(err => callback(""));
+    }
+    reader.readAsArrayBuffer(file);
+}
+
+// Next button (Page 1 -> Page 2)
+document.getElementById("nextBtn").addEventListener("click", function(){
+    const name = document.getElementById("name").value.trim().toUpperCase();
+    const age = parseInt(document.getElementById("age").value.trim());
+    const email = document.getElementById("email").value.trim();
+    const phone = document.getElementById("phone").value.trim();
+    const file = document.getElementById("resumeFile").files[0];
+    const msg = document.getElementById("page1Msg");
+    msg.style.color = "red";
+
+    if(!name || !age || !email || !phone || !file || !candidateData.photoData){
+        msg.textContent = "Please fill all fields, upload photo and resume.";
+        return;
+    }
+
+    if(age < 18){
+        msg.textContent = "Candidate must be 18 years or older.";
+        return;
+    }
+
+    if(!/^\d{10}$/.test(phone)){
+        msg.textContent = "Mobile number must be 10 digits and numbers only.";
+        return;
+    }
+
+    if(!email.includes('@') || !email.includes('.')){
+        msg.textContent = "Email must contain @ and .";
+        return;
+    }
+
+    candidateData = {...candidateData, name, age, email, phone, resumeFileName:file.name};
+
+    if(file.name.endsWith(".txt")){
+        const reader = new FileReader();
+        reader.onload = function(e){
+            candidateData.resumeText = e.target.result;
+            showPage2();
+        }
+        reader.readAsText(file);
+    } else if(file.name.endsWith(".pdf")){
+        readPDF(file, text=>{
+            candidateData.resumeText = text || "[Resume could not be read]";
+            showPage2();
+        });
+    } else if(file.name.endsWith(".docx")){
+        readDOCX(file, text=>{
+            candidateData.resumeText = text || "[Resume could not be read]";
+            showPage2();
+        });
+    } else {
+        candidateData.resumeText = "[Invalid file type]";
+        showPage2();
+    }
+});
+
+// Show Page 2
+function showPage2(){
+    document.getElementById("page1").classList.add("hidden");
+    document.getElementById("page2").classList.remove("hidden");
+    if(candidateData.photoData){
+        document.getElementById("photoPage2").src = candidateData.photoData;
+        document.getElementById("photoPage2").classList.remove("hidden");
+    }
+}
+
+// Back buttons
+document.getElementById("backBtn").addEventListener("click", function(){
+    document.getElementById("page2").classList.add("hidden");
+    document.getElementById("page1").classList.remove("hidden");
+});
+document.getElementById("backToPage2").addEventListener("click", function(){
+    document.getElementById("page3").classList.add("hidden");
+    document.getElementById("page2").classList.remove("hidden");
+});
+
+// Anonymize, Keyword extraction, Skill Match & Run Analysis
+function anonymizePII(text){
+    let out = text.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[EMAIL]");
+    out = out.replace(/\b\+?\d[\d\-\(\)\s]{6,}\d\b/g,"[PHONE]");
+    out = out.replace(/\b(19|20)\d{2}\b/g,"[YEAR]");
+    return out;
+}
+function extractKeywords(text){
+    const tokens = text.toLowerCase().replace(/[^a-z0-9\s]/g," ").split(/\s+/).filter(Boolean);
+    const freq = {};
+    tokens.forEach(t => freq[t]=(freq[t]||0)+1);
+    return freq;
+}
+function matchSkills(resume,jd){
+    const skills = ["python","java","c++","c","react","node","sql","machine learning","deep learning","nlp","docker","aws","git","tensorflow","pytorch","html","css","javascript"];
+    const matched=[];
+    skills.forEach(s=>{
+        const inResume = resume.toLowerCase().includes(s);
+        const inJD = jd.toLowerCase().includes(s);
+        if(inJD) matched.push({skill:s,foundInResume:inResume});
+    });
+    const jdSkills = matched.length;
+    const resumeMatch = matched.filter(m=>m.foundInResume).length;
+    const score = jdSkills===0?0:Math.round((resumeMatch/jdSkills)*100);
+    return {matched,jdSkills,resumeMatch,score};
+}
+
+// Run Analysis
+document.getElementById("runAnalysis").addEventListener("click", function(){
+    const resumeText = candidateData.resumeText;
+    const jd = document.getElementById("jobDesc").value;
+    const anonymize = document.getElementById("anonymize").checked;
+    const errorMsg = document.getElementById("errorMsg");
+    errorMsg.textContent = "";
+
+    if(!resumeText || resumeText.trim()==="" || resumeText.includes("[Uploaded resume content not readable]")){
+        errorMsg.textContent = "Error: Resume seems invalid or fake!";
+        return;
+    }
+
+    const anonymized = anonymize?anonymizePII(resumeText):resumeText;
+    const freq = extractKeywords(anonymized);
+    const skillMatch = matchSkills(resumeText,jd);
+
+    let html = "<h3>Analysis</h3>";
+    html += `<p><strong>Candidate:</strong> ${candidateData.name}, Age: ${candidateData.age}</p>`;
+    html += `<p><strong>Skill Match Score:</strong> ${skillMatch.score}%</p>`;
+    html += "<p><strong>Matched Skills:</strong> "+skillMatch.matched.map(m=>m.skill+(m.foundInResume?" ✅":" ❌")).join(", ")+"</p>";
+    html += "<p><strong>Top Keywords:</strong> "+Object.entries(freq).sort((a,b)=>b[1]-a[1]).slice(0,10).map(k=>`<span class='keyword'>${k[0]}</span>`).join(" ")+"</p>";
+    html += "<p><strong>Anonymized Resume:</strong></p><pre>"+anonymized+"</pre>";
+
+    document.getElementById("analysisPanel").innerHTML = html;
+    window.analysisJSON = {...candidateData, anonymized, jd, skillMatch, freq};
+
+    if(skillMatch.score === 100){
+        document.getElementById("page2").classList.add("hidden");
+        document.getElementById("page3").classList.remove("hidden");
+        document.getElementById("jobMsg").textContent = "Congratulations! Based on your skills, these job vacancies are available for you:";
+        document.getElementById("candPhone").textContent = candidateData.phone;
+        document.getElementById("candEmail").textContent = candidateData.email;
+    }
+});
+
+// Export JSON
+document.getElementById("exportJSON").addEventListener("click",function(){
+    if(!window.analysisJSON) return alert("Run analysis first");
+    const blob = new Blob([JSON.stringify(window.analysisJSON,null,2)],{type:"application/json"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href=url;
+    a.download="analysis.json";
+    a.click();
+    URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
